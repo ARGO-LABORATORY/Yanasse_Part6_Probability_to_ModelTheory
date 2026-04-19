@@ -1,0 +1,1410 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{microtype}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{fancyhdr}
+
+% Allow line breaks at underscores and dots in \texttt
+\renewcommand{\texttt}[1]{%
+  \begingroup\ttfamily\hyphenchar\font=`\-\relax
+  \def\_{\textunderscore\discretionary{}{}{}}%
+  #1\endgroup}
+
+% Global stretch to prevent overfull boxes from long identifiers
+\emergencystretch=3em
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{finding}[theorem]{Finding}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue},
+  commentstyle=\color{gray},
+  breaklines=true,
+  frame=single,
+  xleftmargin=1em,
+  escapeinside={(*}{*)},
+}
+
+\title{Yanasse: Finding New Proofs from Deep Vision's Analogies\\[0.5em]
+\large Part~6: Probability Theory $\to$ Model Theory}
+\author{Alexandre Linhares\thanks{alexandre@linhares.ltd. Affiliations: Getulio Vargas Foundation and ARGO LABS}}
+\date{April 2026}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancyhead[L]{\footnotesize\textit{Citation: Linhares, A. ``Yanasse: Finding New Proofs from Deep Vision's Analogies --- Part~6,'' Argolab.org Report for Dissemination, 2026.}}
+\fancyfoot[C]{\thepage}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This is Part~6 of the Yanasse series, applying cross-area tactic
+transfer to the pair \textsc{Probability}~$\to$~\textsc{Model Theory}.
+Model theory---the study of the relationship between formal languages
+and their interpretations---is mathematically distant from probability:
+its proofs reason about directed colimits, language embeddings,
+Skolem functions, and Presburger semilinear sets, with no
+measure-theoretic infrastructure.
+
+The method produces 5~Lean-verified new proofs from 5 successful
+schema transfers out of 10 attempts (50\% transfer success rate),
+the highest rate in the series so far.  The successes reveal three
+distinct phenomena:
+
+\begin{itemize}
+\item \textbf{Genuine proof compression} (1~proof):
+  \texttt{all\_goals simpa only [DirectedSystem.map\_map']} replaces
+  a two-line \texttt{rw\,...\,at\,*;\,exact\,h} with an atomic
+  simplify-and-close, transferring the \texttt{simpa\,...\,using\,h}
+  idiom from probability's Beta distribution proof to directed
+  colimit equivalence (Section~\ref{sec:proof1}).
+\item \textbf{Structural-pattern transfers} (2~proofs):
+  \texttt{by\_cases} and \texttt{push Not} transfer their
+  proof-architecture patterns---case-splitting on a structural
+  precondition and negation distribution through existentials---to
+  directed-limit isomorphisms (Sections~\ref{sec:proof4}
+  and~\ref{sec:proof5}).
+\item \textbf{Degenerate-target transfers} (2~proofs):
+  \texttt{ext1} and \texttt{any\_goals} compile on the 3-entity
+  \texttt{instSubsingleton} theorem via artificial scaffolding,
+  exposing a QAP false-positive pattern for very small proof states
+  (Sections~\ref{sec:proof2} and~\ref{sec:proof3}).
+\end{itemize}
+
+The central finding is a \emph{degenerate-attractor} phenomenon:
+6 of 10 schemas are matched to the same tiny theorem
+(\texttt{instSubsingleton} in \texttt{Graph.lean}, 3~entities),
+where any tactic can be made to compile trivially.  The 4~schemas
+that escape this attractor---matched instead to the substantive
+\texttt{equiv\_iff} and \texttt{equiv\_lift} theorems in
+\texttt{DirectLimit.lean} (43--53~entities)---produce the pair's
+genuine transfers.  This motivates a minimum-entity-count filter
+for future QAP target selection.
+\end{abstract}
+
+\newpage
+\tableofcontents
+\newpage
+
+%======================================================================
+\section{Introduction}\label{sec:intro}
+%======================================================================
+
+Parts~1 through~5 of this series~\cite{yanasse_part1, yanasse_part2,
+yanasse_part3, yanasse_part4, yanasse_part5} demonstrated cross-area
+tactic transfer at rates of 40\%, 40\%, 20\%, 40\%, and 40\% on
+Probability $\to$ Representation Theory, Set Theory, Condensed
+Mathematics, Field Theory, and Dynamics, respectively.  Two
+architectural principles emerged: transfer succeeds when the target
+area has compatible proof shapes (branching, decomposition,
+case-splitting), and transfer depth correlates with shared
+mathematical infrastructure between source and target.
+
+This paper tests the method against
+\textsc{Model Theory}---the Mathlib formalization of
+first-order languages, structures, structure embeddings,
+directed colimits, Skolem functions, Fraisse limits, and
+Presburger arithmetic~\cite{hodges_1993, marker_2002,
+chang_keisler_1990}.  Model theory is the most algebraically
+distant target tested so far: it shares no measure-theoretic,
+topological, or analytic infrastructure with probability.  Its
+proofs reason about quotients of directed systems, injectivity
+of structure embeddings, cardinality bounds on Skolem functions,
+and semilinear definability in Presburger arithmetic---all
+fundamentally algebraic and combinatorial concerns.
+
+The question driving this paper: can the QAP matcher find
+meaningful structural correspondences between probability's
+measure-theoretic proofs and model theory's algebraic ones,
+despite the absence of shared mathematical vocabulary?
+
+\subsection{Overview of the Deep Vision framework}
+
+The Deep Vision framework~\cite{linhares_deep_vision,
+linhares2024deepvision}, growing out of the Fluid Analogies Research
+Group tradition~\cite{hofstadter_fluid_1995, hofstadter_go_1999,
+hofstadter_surfaces_2013}, represents any structured domain as a
+\emph{relational network}: entities connected by typed, directed
+relations.  An analogy optimization finds the entity permutation that
+maximizes relational consistency between two networks.  The matching
+code (\texttt{deep\_vision\_lib.py}) is entirely domain-independent:
+it receives two relational structures and returns a similarity score
+and entity correspondence, without knowing which domain it is
+processing.
+
+\paragraph{Chess analogies.}  In chess~\cite{linhares_active_2005,
+linhares_understanding_2007, linhares_questioning_2010,
+linhares_entanglement_2012, linhares_what_2013,
+linhares_emergence_2014}, entities are pieces and relations are attack,
+defense, blocking, confinement, and pinning.  Two pieces in entirely
+different positions can play ``the same role'' if their relational
+profiles match.
+
+\paragraph{From chess to proofs.}  The same matching engine, with only
+the relation extractor swapped, handles Lean~4 proof states: entities
+become hypotheses, goals, and types; relations become rewrite,
+fit/apply, head-match, structure, equality, reflexive, witness,
+bidirectional, kernel/simp, decidable, and lemma-needed (14 relation
+types).  The proof-state matcher has previously been
+used to discover a formal proof of Wolstenholme's
+theorem~\cite{linhares_wolstenholme_2026} in Lean~4
+(see also~\cite{linhares_sketch_2026}).
+
+\subsection{Results preview}
+
+Applying the method to Probability $\to$ Model Theory produces:
+
+\begin{itemize}
+\item 5 Lean-verified new proofs from 5 successful schema transfers
+  out of 10 attempts (50\% transfer success rate).
+\item A \emph{degenerate-attractor} phenomenon: 6 of 10 schemas
+  matched to the same 3-entity target, a QAP false-positive
+  pattern for very small proof states
+  (Section~\ref{sec:attractor}).
+\item A genuine \emph{proof compression}: \texttt{simpa only [L]
+  using h} collapses a two-step rewrite-then-close into an
+  atomic operation, transferable across all of Mathlib
+  (Section~\ref{sec:proof1}).
+\item A \emph{six-area cross-pair comparison} extending the
+  analysis to 60 schema attempts across all tested targets
+  (Section~\ref{sec:cross_pair}).
+\end{itemize}
+
+%======================================================================
+\section{Methodology}\label{sec:method}
+%======================================================================
+
+The methodology is identical to Parts~1--5~\cite{yanasse_part1,
+yanasse_part2, yanasse_part3, yanasse_part4, yanasse_part5}.
+We summarize the pipeline and note the parameters specific to
+this pair.
+
+\subsection{Pipeline summary}
+
+\begin{enumerate}
+\item \textbf{Schema extraction.}  Parse the Mathlib proof-state
+  corpus (217{,}133 entries).  Each tactic invocation becomes a schema
+  tuple $(\textit{head}, \textit{arity}, \textit{has\_with},
+  \textit{uses\_lemma})$.
+
+\item \textbf{$z$-score ranking.}  For each (area, schema) pair,
+  compute the $z$-score of the schema's frequency across 27 areas.
+  A schema with $z \geq +2$ in the source and $z \leq -1$ (or absent)
+  in the target is a transfer candidate.
+
+\item \textbf{GPU-accelerated analogy matching.}  Sample up to 8
+  source proofs per schema, match each against all 1{,}079 Model
+  Theory proof states using the \texttt{BatchMatcher} on MPS.
+  Retain the top-5 target analogues by normalized score.
+
+\item \textbf{Semantic adaptation.}  A fresh AI reasoning session
+  (Claude Opus, 50-minute budget) adapts the source tactic's
+  \emph{mathematical strategy}---not its syntax---to the target
+  theorem.
+
+\item \textbf{Lean verification.}  The adapted proof is compiled
+  with \texttt{lake env lean}.  Exit code~0 with no \texttt{sorry}
+  constitutes verification.
+\end{enumerate}
+
+\subsection{Pair-specific parameters}
+
+\begin{itemize}
+\item \textbf{Source:} \texttt{Mathlib.Probability} (6{,}183 tactic
+  invocations, the 6th-largest Mathlib area).
+\item \textbf{Target:} \texttt{Mathlib.ModelTheory} (1{,}079 proof
+  states), dominated by
+  \texttt{DirectLimit.lean} (${\sim}200$ entries),
+  \texttt{Skolem.lean} (${\sim}120$),
+  \texttt{Presburger/} (${\sim}100$),
+  \texttt{Graph.lean} (${\sim}50$), and
+  \texttt{Ultraproduct.lean} (${\sim}80$).
+\item \textbf{Matching cost:} $8 \times 1{,}079 = 8{,}632$
+  individual analogy computations per schema, completing in
+  approximately 25--70~minutes on MPS.
+\item \textbf{Top-10 transfer candidates} (by gap score):
+  \texttt{filter\_upwards}, \texttt{fun\_prop},
+  \texttt{ext1}, \texttt{all\_goals},
+  \texttt{lift}, \texttt{any\_goals},
+  \texttt{measurability}, \texttt{by\_cases}, \texttt{congrm},
+  \texttt{push}.
+\end{itemize}
+
+%======================================================================
+\section{The Target: Model Theory and Its Subdomains}%
+\label{sec:target}
+%======================================================================
+
+\texttt{Mathlib.ModelTheory} formalizes first-order model theory
+in Lean~4.  Unlike the previous target areas in this series,
+model theory has \emph{no} shared infrastructure with probability:
+no measure spaces, no $\sigma$-algebras, no filters, no topological
+structures.  Its proofs are fundamentally algebraic and
+combinatorial.
+
+\paragraph{Directed colimits.}
+The largest cluster (${\sim}200$ entries) formalizes directed
+colimits of first-order structures: given a directed system of
+$L$-structures $(G_i, f_{ij})_{i \leq j}$ with $L$-embeddings
+$f_{ij} : G_i \hookrightarrow G_j$, the direct limit
+$\varinjlim G_i$ is the quotient of $\coprod_i G_i$ under the
+equivalence relation generated by the connecting maps.  Key
+theorems include \texttt{equiv\_iff} (characterizing setoid
+equivalence) and \texttt{equiv\_lift} (lifting pointwise
+equivalences to direct-limit isomorphisms).  Proofs proceed via
+\texttt{cases}/\texttt{obtain}/\texttt{apply\,...injective}/\texttt{rw}/\texttt{exact} chains---strictly serial, with
+minimal branching.
+
+\paragraph{Skolem functions and cardinality.}
+${\sim}120$ entries formalize Skolem functions and their
+cardinality bounds, used in the downward
+L\"owenheim--Skolem theorem~\cite{hodges_1993}.  These proofs
+involve set-cardinality arithmetic (\texttt{mk\_le\_mk},
+\texttt{lift\_le}) and cardinal-indexed sums.
+
+\paragraph{Presburger arithmetic.}
+${\sim}100$ entries formalize the decidability of Presburger
+arithmetic and the semilinearity of definable
+sets~\cite{marker_2002}.  Proofs combine induction on formula
+complexity with automata-theoretic arguments about ultimately
+periodic sets.
+
+\paragraph{Graph language.}
+${\sim}50$ entries define the graph language
+$L_{\mathrm{graph}} = (\emptyset, \{\mathrm{adj}\})$, prove
+basic structural facts (\texttt{instSubsingleton}: the graph
+language has at most one binary relation symbol per arity), and
+connect $L_{\mathrm{graph}}$-structures to Mathlib's
+\texttt{SimpleGraph} API.
+
+\paragraph{Proof architecture.}
+Model theory proofs are characteristically \emph{serial}: they
+proceed through chains of witness extraction
+(\texttt{obtain}), embedding composition
+(\texttt{apply\,...injective}), rewriting
+(\texttt{rw [DirectedSystem.map\_map]}), and closing
+(\texttt{exact h}).  This contrasts sharply with probability's
+\emph{branching} architecture, where lemma applications routinely
+generate multiple structurally parallel side-goals
+(measurability, positivity, integrability) closed by uniform
+automation (\texttt{all\_goals fun\_prop}).
+
+%======================================================================
+\section{Results: Probability $\to$ Model Theory}\label{sec:results}
+%======================================================================
+
+\begin{table}[ht]
+\centering\small
+\caption{Transfer results for Probability $\to$ Model Theory.}
+\label{tab:results}
+\begin{tabular}{@{}clcccp{4.2cm}@{}}
+\toprule
+Item & Schema head & \texttt{with} & Ar.\ & Result & Adaptation \\
+\midrule
+50 & \texttt{filter\_upwards} & \checkmark & 1
+  & Failed & No Filter structure \\
+51 & \texttt{fun\_prop} & & 0
+  & Failed & No function-property goals \\
+52 & \texttt{ext1} & & 1
+  & \textbf{New proof} & Artificial: set-reformulation
+    detour on \texttt{instSubsingleton} \\
+53 & \texttt{all\_goals} & & 1
+  & \textbf{New proof} & Genuine: \texttt{simpa\,...\,using\,h}
+    proof compression on \texttt{equiv\_iff} \\
+54 & \texttt{lift} & \checkmark & 5
+  & Failed & No \texttt{CanLift} in ModelTheory \\
+55 & \texttt{any\_goals} & & 1
+  & \textbf{New proof} & Degenerate: \texttt{rfl} on
+    single-goal state \\
+56 & \texttt{measurability} & & 0
+  & Failed & No $\sigma$-algebra in ModelTheory \\
+57 & \texttt{by\_cases} & & 4
+  & \textbf{New proof} & Structural: surjectivity
+    case-split on \texttt{equiv\_lift} \\
+58 & \texttt{congrm} & & 5
+  & Failed & No composite structure to decompose \\
+59 & \texttt{push} & & 3
+  & \textbf{New proof} & Structural:
+    \texttt{push Not} via \texttt{by\_contra}
+    on \texttt{equiv\_lift} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent Five transfer attempts succeeded: one genuine proof
+compression (item~53), two structural-pattern transfers
+(items~57 and~59), and two degenerate-target transfers
+(items~52 and~55).  This is the highest success rate (50\%) in
+the series, though the qualitative depth of the successes is
+mixed.
+
+%----------------------------------------------------------------------
+\subsection{The degenerate-attractor phenomenon}%
+\label{sec:attractor}
+%----------------------------------------------------------------------
+
+\begin{table}[ht]
+\centering\small
+\caption{QAP scores and target files for each schema.  The
+  \texttt{instSubsingleton} attractor (3~entities) captures
+  6 of 10 schemas.}
+\label{tab:qap_scores}
+\begin{tabular}{@{}clcll@{}}
+\toprule
+Item & Schema head & QAP & Target file & Target theorem \\
+\midrule
+50 & \texttt{filter\_upwards} & 16.1
+  & DirectLimit.lean & \texttt{equiv\_iff} \\
+51 & \texttt{fun\_prop} & 17.2
+  & \textbf{Graph.lean} & \textbf{\texttt{instSubsingleton}} \\
+52 & \texttt{ext1} & 20.8
+  & \textbf{Graph.lean} & \textbf{\texttt{instSubsingleton}} \\
+53 & \texttt{all\_goals} & 12.8
+  & DirectLimit.lean & \texttt{equiv\_iff} \\
+54 & \texttt{lift} & 10.0
+  & \textbf{Graph.lean} & \textbf{\texttt{instSubsingleton}} \\
+55 & \texttt{any\_goals} & 17.8
+  & \textbf{Graph.lean} & \textbf{\texttt{instSubsingleton}} \\
+56 & \texttt{measurability} & 225.0
+  & DirectLimit.lean & \texttt{equiv\_iff} \\
+57 & \texttt{by\_cases} & 284.0
+  & DirectLimit.lean & \texttt{equiv\_lift} \\
+58 & \texttt{congrm} & 26.4
+  & \textbf{Graph.lean} & \textbf{\texttt{instSubsingleton}} \\
+59 & \texttt{push} & 220.0
+  & \textbf{DirectLimit.lean} & \textbf{\texttt{equiv\_lift}} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent The results split into two groups:
+
+\begin{enumerate}
+\item \textbf{instSubsingleton attractor} (items~51, 52, 54, 55,
+  58): five schemas matched to \texttt{instSubsingleton}
+  (\texttt{MB\_MOD\_6346}) in \texttt{Graph.lean}, a theorem
+  with only 3~entities in its proof state.  QAP scores
+  10--26.  The tiny entity count means that \emph{any} source
+  proof state can achieve a reasonable normalized score via
+  many-to-one collapse, regardless of structural similarity.
+  This is a systematic false-positive pattern: the QAP
+  normalization $\text{score}/\sqrt{n_q \cdot n_t}$ rewards
+  small targets disproportionately.
+
+\item \textbf{DirectLimit attractor} (items~50, 53, 56, 57, 59):
+  five schemas matched to \texttt{equiv\_iff} or
+  \texttt{equiv\_lift} in \texttt{DirectLimit.lean}, theorems
+  with 43--53~entities.  QAP scores 12--284.  These are
+  substantive proof states with rich relational structure.
+  The genuine transfers (items~53, 57, 59) all come from this
+  group.
+\end{enumerate}
+
+\begin{finding}[Minimum entity count filter]\label{find:entity_filter}
+Across all six Yanasse pairs, QAP targets with $\leq 5$ entities
+have never produced a genuine transfer.  A minimum-entity-count
+filter of $n_t \geq 10$ would eliminate the
+\texttt{instSubsingleton} attractor (and similar false positives
+in other pairs) with zero loss of genuine results.
+\end{finding}
+
+%----------------------------------------------------------------------
+\subsection{New proof P1: \texttt{all\_goals simpa only} on
+  \texttt{equiv\_iff} (genuine compression)}%
+\label{sec:proof1}
+%----------------------------------------------------------------------
+
+\paragraph{Theorem.}
+Two elements in a directed colimit sigma-type are equivalent
+iff their images under the directed-system embeddings agree at
+some common index.  In Lean:
+
+\begin{lstlisting}
+equiv_iff {x y : (*$\Sigma$*) i, G i} {i : (*$\iota$*)}
+    (hx : x.1 (*$\leq$*) i) (hy : y.1 (*$\leq$*) i) :
+    ((*$\exists$*) k (ik : x.1 (*$\leq$*) k) (jk : y.1 (*$\leq$*) k),
+      f x.1 k ik x.2 = f y.1 k jk y.2)
+    (*$\leftrightarrow$*) (f x.1 i hx) x.2 = (f y.1 i hy) y.2
+\end{lstlisting}
+
+\paragraph{Context.}
+Directed colimits are a central construction in model theory:
+the direct limit of a directed system of structures is a
+structure that ``contains'' all structures in the system, with
+elements identified when they eventually agree under the connecting
+embeddings~\cite{hodges_1993, chang_keisler_1990}.  The
+\texttt{equiv\_iff} theorem characterizes the setoid equivalence
+on the disjoint union $\coprod_i G_i$ that defines the
+direct limit.
+
+\paragraph{The existing Mathlib proof (final two lines).}
+\begin{lstlisting}
+  ...
+  have h := congr_arg (f j k jk) h
+  apply (f i k ik).injective
+  rw [DirectedSystem.map_map,
+      DirectedSystem.map_map] at *
+  exact h
+\end{lstlisting}
+
+\paragraph{New proof (all\_goals simpa only).}
+\begin{lstlisting}
+  ...
+  have h := congr_arg (f j k jk) h
+  apply (f i k ik).injective
+  all_goals simpa only
+    [DirectedSystem.map_map' (f := f)]
+    using h
+\end{lstlisting}
+
+\paragraph{Source pattern.}
+In \texttt{Mathlib.Probability.Distributions.Beta}, the proof of
+\texttt{beta\_eq\_betaIntegralReal} uses \texttt{all\_goals simpa}
+to close multiple positivity side-goals after \texttt{norm\_cast}.
+The mathematical pattern: a decomposition step produces multiple
+obligations containing identity elements that a uniform
+\texttt{simpa} removes.
+
+\paragraph{Why the transfer works.}
+Both source and target use the same proof compression idiom:
+
+\medskip
+\begin{center}\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Component & Source (Probability) & Target (Model Theory) \\
+\midrule
+Before & \texttt{rw [...] at *; exact h} &
+  \texttt{rw [map\_map, map\_map] at *; exact h} \\
+After & \texttt{simpa [...] using h} &
+  \texttt{simpa only [map\_map'] using h} \\
+Lemma & positivity/beta identities &
+  \texttt{DirectedSystem.map\_map'} \\
+Mechanism & simplify both goal and hyp &
+  simplify both goal and hyp \\
+\bottomrule
+\end{tabular}
+\end{center}
+\medskip
+
+\noindent The \texttt{simpa only [L] using h} pattern collapses
+the two-step ``rewrite hypothesis and goal, then close by matching''
+into a single atomic operation.  The specific lemma changes entirely,
+but the structural pattern is identical.
+
+\paragraph{Technical obstacle: Lean name resolution.}
+Four of seven compile attempts failed due to a naming conflict:
+\texttt{DirectedSystem.map\_map} (the section-variable alias)
+requires explicit \texttt{(f := f)} when used outside its original
+file.  Using the FunLike-specialized variant \texttt{map\_map'}
+resolved both the alias ambiguity and the class-field shadowing.
+This is a Lean engineering obstacle, not a mathematical one.
+
+\paragraph{Assessment.}
+This is the strongest transfer in the pair and the most broadly
+applicable finding: \emph{any} proof anywhere in Mathlib that
+ends with \texttt{rw [L, ...] at *; exact h}---where \texttt{L}
+is a simp-eligible lemma---can be compressed to
+\texttt{simpa only [L] using h}.  The \texttt{all\_goals} wrapper
+is semantically vacuous (single goal at the transfer point), but
+the inner \texttt{simpa ... using h} idiom is a genuine
+proof-style improvement.
+
+%----------------------------------------------------------------------
+\subsection{New proof P2: \texttt{ext1} on
+  \texttt{instSubsingleton} (artificial)}%
+\label{sec:proof2}
+%----------------------------------------------------------------------
+
+\paragraph{Theorem.}
+The graph language has at most one relation symbol per arity:
+
+\begin{lstlisting}
+instSubsingleton :
+    Subsingleton (Language.graph.Relations n)
+\end{lstlisting}
+
+\paragraph{The existing Mathlib proof.}
+\begin{lstlisting}
+(*$\langle$*)by rintro (*$\langle\rangle$*) (*$\langle\rangle$*); rfl(*$\rangle$*)
+\end{lstlisting}
+
+\noindent A 1-line proof: pattern-match on the single constructor
+\texttt{adj} of the inductive type \texttt{graphRel}, then close
+by reflexivity.
+
+\paragraph{New proof (ext1 via set reformulation).}
+\begin{lstlisting}
+instance : Subsingleton
+    (Language.graph.Relations n) := by
+  constructor; intro a b
+  suffices h :
+    (Set.univ :
+      Set (Language.graph.Relations n)) = {a} by
+    have hb : b (*$\in$*) (Set.univ :
+      Set (Language.graph.Relations n)) :=
+        Set.mem_univ b
+    rw [h] at hb
+    exact (Set.mem_singleton_iff.mp hb).symm
+  ext1 x  -- THE TRANSFERRED TECHNIQUE
+  simp [Set.mem_singleton_iff]
+  rcases x with (*$\langle\rangle$*); rcases a with (*$\langle\rangle$*); rfl
+\end{lstlisting}
+
+\paragraph{Source pattern.}
+In \texttt{Mathlib.Probability.Martingale.OptionalSampling}, the
+proof of \texttt{stoppedValue\_ae\_eq\_condExp\_of\_le\_const\_of\_countable\_range}
+uses \texttt{ext1 x} to decompose
+$\mathrm{Set.univ} = \bigcup_{i \in \mathrm{range}\;\tau} \{x \mid \tau\,x = i\}$
+into pointwise membership---the standard idiom for proving set
+equality in measure theory.
+
+\paragraph{Assessment: artificial.}
+The transfer is technically correct but adds unnecessary
+complexity.  The core step remains \texttt{rcases ... rfl}
+(constructor pattern matching), identical to the original proof.
+The \texttt{ext1} is only applicable because we \emph{constructed}
+a set-equality goal via \texttt{suffices h : Set.univ = \{a\}},
+an 8-tactic detour around a 1-tactic original.  The mathematical
+content of \texttt{ext1} in probability (decomposing equality of
+measures, $\sigma$-algebras, filtrations) has no analog in the
+target.
+
+%----------------------------------------------------------------------
+\subsection{New proof P3: \texttt{any\_goals rfl} on
+  \texttt{instSubsingleton} (degenerate)}%
+\label{sec:proof3}
+%----------------------------------------------------------------------
+
+\paragraph{Theorem.} Same as P2 (\texttt{instSubsingleton}).
+
+\paragraph{New proof (any\_goals rfl).}
+\begin{lstlisting}
+instance : Subsingleton
+    (Language.graph.Relations n) := by
+  refine (*$\langle$*)fun a b => ?_(*$\rangle$*)
+  rcases a with (*$\langle\rangle$*)
+  rcases b with (*$\langle\rangle$*)
+  any_goals rfl
+\end{lstlisting}
+
+\paragraph{Source pattern.}
+In \texttt{Mathlib.Probability.Distributions.Gaussian.CharFun},
+\texttt{any\_goals simpa using hf.eq} sweeps ${\sim}6$ bilinear-form
+symmetry and non-negativity goals after a complex \texttt{refine}
+in \texttt{isGaussian\_iff\_gaussian\_charFun}.  The multi-goal
+sweep is the mathematical value of \texttt{any\_goals}.
+
+\paragraph{Assessment: trivially degenerate.}
+After \texttt{rcases a; rcases b}, exactly one goal remains
+(\texttt{adj = adj}).  The \texttt{any\_goals rfl} is
+operationally identical to bare \texttt{rfl}---the multi-goal
+combinator has no goals to sweep.  The source's value (dispatching
+${\sim}6$ heterogeneous goals with one tactic) has no application
+when only one goal exists.  This is the fifth consecutive QAP
+false-positive for \texttt{MB\_MOD\_6346}.
+
+%----------------------------------------------------------------------
+\subsection{New proof P4: \texttt{by\_cases} on
+  \texttt{equiv\_lift} (structural)}%
+\label{sec:proof4}
+%----------------------------------------------------------------------
+
+\paragraph{Theorem.}
+If two directed systems have pointwise $L$-equivalences that
+commute with the connecting maps, then the direct limits are
+$L$-equivalent:
+
+\begin{lstlisting}
+equiv_lift
+    (f : (*$\forall$*) i j, i (*$\leq$*) j (*$\to$*) G i (*$\hookrightarrow$*)[L] G j)
+    (f' : (*$\forall$*) i j, i (*$\leq$*) j (*$\to$*) G' i (*$\hookrightarrow$*)[L] G' j)
+    (g : (*$\forall$*) i, G i (*$\simeq$*)[L] G' i)
+    (H : (*$\forall$*) i j (h : i (*$\leq$*) j) x,
+      g j (f i j h x) = f' i j h (g i x)) :
+    DirectLimit G f (*$\simeq$*)[L] DirectLimit G' f'
+\end{lstlisting}
+
+\paragraph{Source pattern.}
+In \texttt{Mathlib.Probability.Kernel.Composition.MeasureCompProd},
+\texttt{by\_cases h$\kappa$ : IsSFiniteKernel $\kappa$} splits on
+whether a kernel's finiteness condition holds.  The positive branch
+unfolds \texttt{compProd} and proves algebraic properties; the
+negative branch is trivial because \texttt{compProd} degenerates
+to zero.  This \emph{definitional guard} pattern is endemic to
+probability: 7 of 8 sampled source proofs split on
+\texttt{SFinite}/\texttt{IsSFiniteKernel}/\texttt{Measurable}.
+
+\paragraph{Adapted proof (by\_cases on surjectivity).}
+The transferred pattern case-splits on whether the lifted
+embedding $F$ is surjective:
+
+\begin{lstlisting}
+  by_cases hsurj : Function.Surjective F
+  (*$\cdot$*) exact (*$\langle$*)Equiv.ofBijective F
+      (*$\langle$*)F.injective, hsurj(*$\rangle$*), F.map_fun',
+      F.map_rel'(*$\rangle$*)
+  (*$\cdot$*) exfalso; apply hsurj
+    intro x; rcases x with (*$\langle$*)i, pre_x(*$\rangle$*)
+    use of L _ G f i ((g i).symm pre_x)
+    simp only [F, U,
+      DirectLimit.lift_of,
+      Embedding.comp_apply,
+      Language.Equiv.coe_toEmbedding,
+      Language.Equiv.apply_symm_apply]
+    rfl
+\end{lstlisting}
+
+\paragraph{Why the transfer is structural.}
+The source's definitional-guard pattern (case-split on a
+precondition that determines whether an operation degenerates)
+does not exist in model theory: directed-limit constructions are
+unconditionally well-defined, with preconditions encoded as
+typeclass constraints.  The adaptation instead uses
+\texttt{by\_cases} for a \emph{proof-strategy} purpose: split on
+surjectivity to promote an embedding to an equivalence.  The
+positive branch packages the bijection directly; the negative branch
+derives a contradiction (surjectivity follows from the component
+equivalences $g_i$).
+
+\paragraph{Assessment.}
+The proof compiles and demonstrates a valid proof strategy, but
+the negative branch is always contradictory---$F$ is necessarily
+surjective because each $g_i$ is an equivalence.  The original
+proof constructs the surjectivity witness directly without the
+case split.  The \texttt{by\_cases} adds a structural detour
+that reorganizes the proof around a dichotomy that does not
+genuinely dichotomize.  Nevertheless, the transferred
+case-splitting \emph{architecture} is sound and could carry
+genuine weight in model-theoretic contexts with real
+dichotomies---such as Shelah's stability classification, where
+\texttt{by\_cases hstab : IsStable T} would split between
+dimension-theoretic and counting arguments.
+
+%----------------------------------------------------------------------
+\subsection{New proof P5: \texttt{push Not} on
+  \texttt{equiv\_lift} (structural)}%
+\label{sec:proof5}
+%----------------------------------------------------------------------
+
+\paragraph{Theorem.} Same as P4 (\texttt{equiv\_lift}).
+
+\paragraph{Source pattern.}
+In \texttt{Mathlib.Probability.Process.HittingTime}, the tactic
+\texttt{push Not at h\_exists} transforms
+$\lnot(\exists j \in S,\, P\,j)$ into
+$\forall j \in S,\, \lnot P\,j$---distributing negation through
+a bounded existential to enable pointwise reasoning.
+
+\paragraph{Adapted proof (by\_contra + push Not).}
+\begin{lstlisting}
+  have surj_f : Function.Surjective F := by
+    intro x
+    by_contra h
+    push Not at h
+    -- h : (*$\forall$*) a, F a (*$\neq$*) x
+    rcases x with (*$\langle$*)i, pre_x(*$\rangle$*)
+    have key : F (of L _ G f i
+        ((g i).symm pre_x)) =
+        of L _ G' f' i pre_x := by
+      ...
+    exact h _ key
+\end{lstlisting}
+
+\paragraph{Assessment.}
+The \texttt{push Not} performs real logical work---distributing
+negation through the existential in the surjectivity
+negation---but the resulting proof is strictly longer than the
+original direct \texttt{use} approach.  The source's
+\texttt{by\_contra/push Not/contradiction} architecture transfers
+structurally, but where the original probability proof uses it to
+handle a genuinely non-constructive case (negated bounded
+existentials over stopping times), the model-theory target has a
+direct constructive witness available.
+
+%======================================================================
+\section{Transfer Depth Taxonomy}%
+\label{sec:taxonomy}
+%======================================================================
+
+\begin{finding}[Three-tier transfer depth]\label{find:taxonomy}
+The 5 successful transfers partition into three qualitative tiers:
+
+\medskip
+\begin{center}\small
+\begin{tabular}{@{}lllp{4.5cm}@{}}
+\toprule
+Tier & Items & Schemas & Criterion \\
+\midrule
+Genuine & 53 & \texttt{all\_goals} &
+  Inner \texttt{simpa} produces strictly shorter proof;
+  broadly applicable compression \\
+Structural & 57, 59 & \texttt{by\_cases}, \texttt{push} &
+  Proof-architecture pattern transfers; compiles
+  but original is shorter \\
+Degenerate & 52, 55 & \texttt{ext1}, \texttt{any\_goals} &
+  Tactic compiles on 3-entity target via
+  artificial scaffolding; no insight \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{finding}
+
+\noindent The tier correlates perfectly with the QAP attractor:
+the genuine transfer (item~53) targets \texttt{equiv\_iff} in
+\texttt{DirectLimit.lean} (43~entities), the structural transfers
+(items~57, 59) target \texttt{equiv\_lift} in
+\texttt{DirectLimit.lean} (43~entities), and both degenerate
+transfers (items~52, 55) target \texttt{instSubsingleton}
+in \texttt{Graph.lean} (3~entities).
+
+%======================================================================
+\section{Cross-Pair Comparison: Six Target Areas}%
+\label{sec:cross_pair}
+%======================================================================
+
+With six pairs completed, Table~\ref{tab:cross_six} extends the
+five-area comparison from Part~5.
+
+\begin{table}[ht]
+\centering\small
+\caption{Schema transfer results across six target areas.
+  \checkmark = new proof; ($\sim$) = partial/shallow/degenerate;
+  $\times$ = failed; --- = not tested.}
+\label{tab:cross_six}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Schema head & RepTh & SetTh & Cond & FieldTh & Dyn &
+  ModTh & Score \\
+\midrule
+\texttt{filter\_upwards}
+  & \checkmark & $\times$ & $\times$ & $\times$ & ($\sim$)
+  & $\times$ & 1.5/6 \\
+\texttt{fun\_prop / congr\,with}
+  & \checkmark & $\times$ & \checkmark & $\times$ & $\times$
+  & $\times$ & 2/6 \\
+\texttt{ext1}
+  & $\times$ & \checkmark & \checkmark & --- & ($\sim$)
+  & ($\sim$) & 2.5/5 \\
+\texttt{all\_goals}
+  & $\times$ & $\times$ & $\times$ & \checkmark & \checkmark
+  & \checkmark & 3/6 \\
+\texttt{lift}
+  & $\times$ & $\times$ & $\times$ & $\times$ & $\times$
+  & $\times$ & 0/6 \\
+\texttt{any\_goals}
+  & \checkmark & \checkmark & $\times$ & ($\sim$) & $\times$
+  & ($\sim$) & 2.5/6 \\
+\texttt{measurability}
+  & $\times$ & $\times$ & $\times$ & ($\sim$) & $\times$
+  & $\times$ & 0.5/6 \\
+\texttt{by\_cases}
+  & $\times$ & \checkmark & $\times$ & \checkmark & $\times$
+  & ($\sim$) & 2.5/6 \\
+\texttt{congrm}
+  & $\times$ & $\times$ & $\times$ & $\times$ & $\times$
+  & $\times$ & 0/6 \\
+\texttt{push}
+  & --- & \checkmark & $\times$ & $\times$ & \checkmark
+  & ($\sim$) & 2.5/5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{finding}[Six-area confirmed patterns]\label{find:six_area}
+\begin{itemize}
+\item \textbf{Permanently failing} (0/6): \texttt{lift},
+  \texttt{congrm}.  \texttt{lift} has failed across every
+  non-measure-theoretic target (requires \texttt{CanLift}
+  instances that only exist in measure/analysis areas).
+  \texttt{congrm} requires symmetric composite expressions that
+  no target has provided.  Both can be pruned from all future
+  runs.
+\item \textbf{Rising trajectory}: \texttt{all\_goals} has improved
+  from 0/3 (Parts~1--3) to 3/3 (Parts~4--6), making it the
+  most consistently transferable schema in the second half of
+  the study.  The inner tactic varies entirely
+  (\texttt{decide} in FieldTheory, \texttt{simp only} in
+  Dynamics, \texttt{simpa only} in Model Theory), but the
+  broadcast pattern persists.
+\item \textbf{Schema-area affinity}: No single schema succeeds in
+  all 6~areas.  The best score is \texttt{all\_goals} at 3/6.
+  Transfer is inherently pair-dependent: schema success depends on
+  whether the target area's proof architecture has a compatible
+  shape, not on the schema's intrinsic ``transferability.''
+\end{itemize}
+\end{finding}
+
+%======================================================================
+\section{Failures and Their Diagnoses}\label{sec:failures}
+%======================================================================
+
+\begin{description}
+\item[Item 50: \texttt{filter\_upwards}.]
+  Requires \texttt{Filter.Eventually} goals ($\forall^\mathrm{f}\,x \in F,\, P\,x$).
+  Model theory has zero \texttt{Filter} imports.
+  The target (\texttt{equiv\_iff}) uses plain existential/universal
+  quantifiers over directed indices, with no filter structure.
+  Third consecutive failure for \texttt{filter\_upwards}
+  on non-measure-theoretic targets.
+
+\item[Item 51: \texttt{fun\_prop}.]
+  Requires registered function-property goals
+  (\texttt{Measurable}, \texttt{Continuous},
+  \texttt{Differentiable}).  Model theory has no function-property
+  subgoals---its proofs reason about algebraic structure
+  preservation, not topological/measurable properties of functions.
+  ``Not a fun\_prop goal'' on every attempt.
+
+\item[Item 54: \texttt{lift}.]
+  Requires \texttt{CanLift} typeclass instances for type refinement
+  (e.g., $\mathbb{N}_\infty \to \mathbb{N}$ given finiteness).
+  \texttt{graphRel} is a standalone inductive type with no natural
+  wider-type embedding.  Sixth consecutive failure across all
+  target areas.
+
+\item[Item 56: \texttt{measurability}.]
+  A domain-specific automation tactic bound to
+  \texttt{MeasureTheory} typeclasses (\texttt{MeasurableSpace},
+  \texttt{Measurable}, \texttt{MeasurableSet}).  The entire
+  \texttt{Mathlib/ModelTheory/} directory contains zero occurrences
+  of any measure-theoretic type.  The tactic has no possible firing
+  target.
+
+\item[Item 58: \texttt{congrm}.]
+  Decomposes equalities of composite expressions by matching shared
+  top-level structure.  The target (\texttt{instSubsingleton}) has
+  goal \texttt{a = b} for opaque constructor inhabitants with no
+  functional/composite structure.  Seventh consecutive failure.
+  \emph{However}, \texttt{congrm} does work on a different
+  Model Theory theorem (\texttt{structure\_simpleGraphOfStructure}:
+  \texttt{congrm RelMap adj ?\_} decomposes \texttt{Structure}
+  equality into argument-vector subgoals)---the QAP simply selected
+  the wrong target.
+\end{description}
+
+%======================================================================
+\section{Discussion}\label{sec:discussion}
+%======================================================================
+
+\subsection{Serial versus branching proof architecture}
+
+The most important structural observation from this pair is the
+contrast between probability's branching proofs and model theory's
+serial ones.
+
+In probability, applying a measure-theoretic lemma like
+\texttt{lintegral\_map} creates a main computation goal plus
+2--3 measurability side-goals.  The side-goals are structurally
+identical (\texttt{Measurable f}, \texttt{Measurable g},
+\texttt{AEMeasurable h}), so \texttt{all\_goals fun\_prop}
+sweeps them.  This branching-with-uniform-obligations pattern
+is endemic to measure theory.
+
+In model theory, proofs proceed through chains of
+\texttt{obtain}/\texttt{apply\,...injective}/\texttt{rw}/\texttt{exact}---each
+step closing or transforming a single goal.  When branches arise
+(e.g., iff-splitting via \texttt{refine $\langle$fun xy => ?, fun xy
+=> ...~$\rangle$}), the two branches require different proof strategies.
+Multi-goal states with uniform structure are rare.
+
+This serial architecture explains both the successes and failures:
+combinators (\texttt{all\_goals}, \texttt{any\_goals}) that broadcast
+one tactic to many goals are vacuous when there is only one goal.
+The transfers that succeed do so via their \emph{inner} tactics
+(\texttt{simpa}, \texttt{rfl}), not via the broadcast wrapper.
+
+\subsection{The QAP false-positive problem}
+
+The \texttt{instSubsingleton} attractor reveals a systematic
+weakness in the QAP scoring: normalized scores reward small
+targets disproportionately.  With only 3~entities, almost any
+source proof state can achieve a plausible alignment via
+many-to-one collapse.  The result is that 6 of 10 schemas are
+routed to a trivial target where any tactic can be made to
+compile via scaffolding.
+
+This is not a deficiency of the matching \emph{algorithm} (the
+QAP correctly maximizes relational consistency) but of the
+\emph{target selection} (a minimum-complexity threshold is needed).
+The fix is straightforward: filter out targets with $n_t < 10$
+entities before matching.
+
+\subsection{The simpa idiom as universal proof compression}
+
+The most broadly applicable finding from this pair is the
+\texttt{simpa only [L] using h} compression.  This pattern
+applies whenever a proof ends with:
+
+\begin{lstlisting}
+rw [L, L, ...] at *
+exact h
+\end{lstlisting}
+
+\noindent where \texttt{L} is a simp-eligible lemma.  The
+\texttt{simpa} replaces the explicit rewrite-then-match with an
+atomic simplify-and-close.  The pattern is not area-specific: it
+applies across all of Mathlib, anywhere the same lemma is used to
+simplify both a hypothesis and a goal before matching.
+
+In \texttt{Mathlib/ModelTheory/DirectLimit.lean} alone, at least
+3~other proofs use the
+\texttt{rw [map\_map, map\_map] at *; exact h} idiom and are
+candidates for this compression.
+
+\subsection{Cost}
+
+The full pipeline for this pair consumed:
+\begin{itemize}
+\item ${\sim}$25--70 minutes of GPU time per schema (MPS) for
+  analogy matching ($8 \times 1{,}079$ comparisons).
+\item ${\sim}$8 hours of AI reasoning across 10 semantic adaptation
+  sessions.
+\item ${\sim}$\$100--150 in API cost.
+\end{itemize}
+
+%======================================================================
+\section{Cumulative Results After Six Pairs}\label{sec:cumulative}
+%======================================================================
+
+\begin{table}[ht]
+\centering\small
+\caption{Cumulative results across six Yanasse pairs.}
+\label{tab:cumulative}
+\begin{tabular}{@{}lccccl@{}}
+\toprule
+Pair & Schemas & Successes & Rate & Proofs & Pool \\
+\midrule
+Prob $\to$ RepTheory (Part~1)
+  & 10 & 4 & 40\% & 4 & 672 \\
+Prob $\to$ SetTheory (Part~2)
+  & 10 & 4 & 40\% & 6 & 2{,}076 \\
+Prob $\to$ Condensed (Part~3)
+  & 10 & 2 & 20\% & 2 & 189 \\
+Prob $\to$ FieldTheory (Part~4)
+  & 10 & 4 & 40\% & 4 & 2{,}792 \\
+Prob $\to$ Dynamics (Part~5)
+  & 10 & 4 & 40\% & 4 & 495 \\
+Prob $\to$ ModelTheory (Part~6)
+  & 10 & 5 & 50\% & 5 & 1{,}079 \\
+\midrule
+\textbf{Total} & \textbf{60} & \textbf{23} & \textbf{38\%}
+  & \textbf{25} & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Across 60 schema transfer attempts on 6 target areas, 23 schemas
+succeeded (38\%), producing 25 Lean-verified new proofs.  The
+number of distinct target theorems receiving new proofs is now~11:
+
+\begin{enumerate}
+\item \texttt{Coinvariants.le\_comap\_ker} (RepTheory, 2 proofs)
+\item \texttt{$\varepsilon$ToSingle$_0$\_comp\_eq} (RepTheory,
+  2 proofs)
+\item \texttt{mul\_eq\_left\_iff} (SetTheory, 3 proofs)
+\item \texttt{omega0\_lt\_preOmega\_iff} (SetTheory, 3 variants)
+\item \texttt{left\_triangle\_components} (Condensed, 2 proofs)
+\item \texttt{sq\_add\_sq} (FieldTheory, 4 proofs)
+\item \texttt{MeasurePreserving.singularPart} (Dynamics, 1 proof)
+\item \texttt{preErgodic\_of\_dense\_iUnion\_preimage\_one}
+  (Dynamics, 1 proof)
+\item \texttt{equiv\_iff} (ModelTheory, 1 proof)
+\item \texttt{equiv\_lift} (ModelTheory, 2 proofs)
+\item \texttt{instSubsingleton} (ModelTheory, 2 proofs)
+\end{enumerate}
+
+%======================================================================
+\section{Conclusion}\label{sec:conclusion}
+%======================================================================
+
+The Probability $\to$ Model Theory pair achieves a 50\% transfer
+success rate, the highest in the series, producing 5~Lean-verified
+new proofs.  The high success rate is partly explained by the
+degenerate-attractor phenomenon: two of the five successes target
+the 3-entity \texttt{instSubsingleton} theorem, where any tactic
+can be made to compile with scaffolding.
+
+The substantive finding is that cross-area tactic transfer works
+even between maximally distant areas.  Probability and model theory
+share no mathematical infrastructure---no measures, no filters, no
+topological spaces, no $\sigma$-algebras---yet the QAP matcher
+finds structural correspondences in proof-state relational patterns
+that enable genuine proof compression (\texttt{simpa only [L] using
+h}) and valid structural-pattern transfers (\texttt{by\_cases},
+\texttt{push Not}).
+
+The pair also exposes a clear engineering improvement: a
+minimum-entity-count filter ($n_t \geq 10$) would eliminate the
+degenerate attractor with zero loss of genuine results.  Across
+all six pairs (60 schema attempts, 25 Lean-verified proofs),
+the Yanasse pipeline has demonstrated that domain-independent
+relational analogy can discover compilable proofs across every
+tested target area, from the measure-theoretically adjacent
+(Dynamics) to the algebraically distant (Model Theory).
+
+The most important result is not any individual proof but the
+cumulative evidence: a matching engine designed for chess cognition,
+operating on relational networks without domain knowledge,
+consistently discovers structural correspondences between proof
+states in unrelated areas of mathematics---and those correspondences
+produce proofs that compile.
+
+\section*{Acknowledgments}
+
+Named after Horacio Hideki Yanasse.  The Deep Vision matching engine
+was originally developed for chess cognition research; its application
+to formal mathematics was enabled by the domain-independent design of
+\texttt{deep\_vision\_lib.py}.  All computations were performed on a
+MacBook Air (Apple M-series, 32\,GB unified memory) using PyTorch~2.8
+on the MPS backend.
+
+\begin{thebibliography}{99}
+
+\bibitem{yanasse_part1}
+A.~Linhares,
+``Yanasse: Finding new proofs from Deep Vision's analogies --- Part~1:
+Probability Theory $\to$ Representation Theory,''
+ARGO LABS Report for Distribution, April 2026.
+
+\bibitem{yanasse_part2}
+A.~Linhares,
+``Yanasse: Finding new proofs from Deep Vision's analogies --- Part~2:
+Probability Theory $\to$ Set Theory,''
+ARGO LABS Report for Distribution, April 2026.
+
+\bibitem{yanasse_part3}
+A.~Linhares,
+``Yanasse: Finding new proofs from Deep Vision's analogies --- Part~3:
+Probability Theory $\to$ Condensed Mathematics,''
+ARGO LABS Report for Distribution, April 2026.
+
+\bibitem{yanasse_part4}
+A.~Linhares,
+``Yanasse: Finding new proofs from Deep Vision's analogies --- Part~4:
+Probability Theory $\to$ Field Theory,''
+ARGO LABS Report for Distribution, April 2026.
+
+\bibitem{yanasse_part5}
+A.~Linhares,
+``Yanasse: Finding new proofs from Deep Vision's analogies --- Part~5:
+Probability Theory $\to$ Dynamics,''
+ARGO LABS Report for Distribution, April 2026.
+
+\bibitem{linhares2024deepvision}
+A.~Linhares,
+``Deep Vision,''
+ARGO LABS Internal Report, 2026.
+
+\bibitem{hofstadter_fluid_1995}
+D.~R.~Hofstadter and the Fluid Analogies Research Group, \emph{Fluid Concepts \& Creative Analogies: Computer Models of the Fundamental Mechanisms of Thought}. New York: Basic Books, 1995.
+
+\bibitem{hofstadter_go_1999}
+D.~R.~Hofstadter, \emph{G\"odel, Escher, Bach: An Eternal Golden Braid}, 20th anniversary ed. New York: Basic Books, 1999.
+
+\bibitem{hofstadter_surfaces_2013}
+D.~R.~Hofstadter and E.~Sander, \emph{Surfaces and Essences: Analogy as the Fuel and Fire of Thinking}. New York: Basic Books, 2013.
+
+\bibitem{linhares_active_2005}
+A.~Linhares, ``An active symbols theory of chess intuition,'' \emph{Minds and Machines}, vol.~15, pp.~131--151, 2005.
+
+\bibitem{linhares_understanding_2007}
+A.~Linhares and P.~Brum, ``Understanding our understanding of strategic scenarios: What role do chunks play?'' \emph{Cognitive Science}, vol.~31, no.~6, pp.~989--1007, 2007.
+
+\bibitem{linhares_questioning_2010}
+A.~Linhares and A.~E.~T.~A.~Freitas, ``Questioning Chase and Simon's (1973) `Perception in Chess','' \emph{New Ideas in Psychology}, vol.~28, no.~1, pp.~64--78, 2010.
+
+\bibitem{linhares_entanglement_2012}
+A.~Linhares, A.~E.~T.~A.~Freitas, A.~Mendes, and J.~S.~Silva, ``Entanglement of perception and reasoning in the combinatorial game of chess,'' \emph{Cognitive Systems Research}, vol.~13, no.~1, pp.~72--86, 2012.
+
+\bibitem{linhares_what_2013}
+A.~Linhares and D.~M.~Chada, ``What is the nature of the mind's pattern-recognition process?'' \emph{New Ideas in Psychology}, vol.~31, no.~2, pp.~108--121, 2013.
+
+\bibitem{linhares_emergence_2014}
+A.~Linhares, ``The emergence of choice: Decision-making and strategic thinking through analogies,'' \emph{Information Sciences}, vol.~259, pp.~36--56, 2014.
+
+\bibitem{linhares_deep_vision}
+A.~Linhares, ``Deep Vision: Seeing the essence of proofs through analogy,'' ARGO LABS Internal Report, 2026.
+
+\bibitem{linhares_wolstenholme_2026}
+A.~Linhares,
+``Deep Vision: A formal proof of Wolstenholme's theorem in Lean~4,''
+ARGO LABS Report for Distribution, 2026.
+
+\bibitem{linhares_sketch_2026}
+A.~Linhares,
+``A sketch of Deep Vision's study of mathematics,''
+ARGO LABS Report for Distribution, 2026.
+
+\bibitem{hodges_1993}
+W.~Hodges,
+\emph{Model Theory},
+Encyclopedia of Mathematics and its Applications, vol.~42.
+Cambridge: Cambridge University Press, 1993.
+
+\bibitem{marker_2002}
+D.~Marker,
+\emph{Model Theory: An Introduction},
+Graduate Texts in Mathematics, vol.~217.
+New York: Springer-Verlag, 2002.
+
+\bibitem{chang_keisler_1990}
+C.~C.~Chang and H.~J.~Keisler,
+\emph{Model Theory},
+3rd ed., Studies in Logic and the Foundations of Mathematics, vol.~73.
+Amsterdam: North-Holland, 1990.
+
+\end{thebibliography}
+
+%======================================================================
+% APPENDIX: Full Lean proofs
+%======================================================================
+\newpage
+\appendix
+
+\section{Lean Code: New Proofs}\label{app:lean}
+
+\subsection{Item 53: \texttt{equiv\_iff} via
+  \texttt{all\_goals simpa only} (genuine compression)}
+
+\begin{lstlisting}
+import Mathlib.ModelTheory.DirectLimit
+
+open FirstOrder Language Structure Set
+
+variable {L : Language} {(*$\iota$*) : Type v}
+  [Preorder (*$\iota$*)]
+variable {G : (*$\iota$*) (*$\to$*) Type w}
+  [(*$\forall$*) i, L.Structure (G i)]
+variable (f : (*$\forall$*) i j, i (*$\leq$*) j (*$\to$*)
+  G i (*$\hookrightarrow$*)[L] G j)
+variable [IsDirectedOrder (*$\iota$*)]
+  [DirectedSystem G fun i j h => f i j h]
+
+theorem equiv_iff_adapted
+    {x y : (*$\Sigma$*) i, G i}
+    {i : (*$\iota$*)} (hx : x.1 (*$\leq$*) i)
+    (hy : y.1 (*$\leq$*) i) :
+    ((*$\exists$*) (k : (*$\iota$*)) (ik : x.1 (*$\leq$*) k)
+      (jk : y.1 (*$\leq$*) k),
+      f x.1 k ik x.2 = f y.1 k jk y.2)
+    (*$\leftrightarrow$*) (f x.1 i hx) x.2
+      = (f y.1 i hy) y.2 := by
+  cases x; cases y
+  refine (*$\langle$*)fun xy => ?_,
+    fun xy => (*$\langle$*)i, hx, hy, xy(*$\rangle\rangle$*)
+  obtain (*$\langle$*)j, _, _, h(*$\rangle$*) := xy
+  obtain (*$\langle$*)k, ik, jk(*$\rangle$*) :=
+    directed_of ((*$\cdot$*) (*$\leq$*) (*$\cdot$*)) i j
+  have h := congr_arg (f j k jk) h
+  apply (f i k ik).injective
+  -- TRANSFERRED: replaces
+  -- rw [DirectedSystem.map_map,
+  --     DirectedSystem.map_map] at *
+  -- exact h
+  all_goals simpa only
+    [DirectedSystem.map_map' (f := f)]
+    using h
+\end{lstlisting}
+
+\subsection{Item 52: \texttt{instSubsingleton} via
+  \texttt{ext1} (artificial)}
+
+\begin{lstlisting}
+import Mathlib.ModelTheory.Graph
+
+open FirstOrder Language
+
+instance instSubsingleton_ext1 :
+    Subsingleton
+      (Language.graph.Relations n) := by
+  constructor; intro a b
+  suffices h :
+    (Set.univ :
+      Set (Language.graph.Relations n)) = {a} by
+    have hb : b (*$\in$*)
+      (Set.univ :
+        Set (Language.graph.Relations n)) :=
+          Set.mem_univ b
+    rw [h] at hb
+    exact (Set.mem_singleton_iff.mp hb).symm
+  ext1 x
+  simp [Set.mem_singleton_iff]
+  rcases x with (*$\langle\rangle$*); rcases a with (*$\langle\rangle$*); rfl
+\end{lstlisting}
+
+\subsection{Item 55: \texttt{instSubsingleton} via
+  \texttt{any\_goals rfl} (degenerate)}
+
+\begin{lstlisting}
+import Mathlib.ModelTheory.Graph
+
+open FirstOrder Language
+
+instance :
+    Subsingleton
+      (Language.graph.Relations n) := by
+  refine (*$\langle$*)fun a b => ?_(*$\rangle$*)
+  rcases a with (*$\langle\rangle$*)
+  rcases b with (*$\langle\rangle$*)
+  any_goals rfl
+\end{lstlisting}
+
+\subsection{Item 57: \texttt{equiv\_lift} via
+  \texttt{by\_cases} (structural)}
+
+\begin{lstlisting}
+import Mathlib
+import LeanProject.Extract
+open FirstOrder Language
+
+universe v w w'
+
+noncomputable def equiv_lift_bycases
+    {L : Language} {(*$\iota$*) : Type v}
+    [Preorder (*$\iota$*)] [IsDirectedOrder (*$\iota$*)]
+    [Nonempty (*$\iota$*)]
+    {G : (*$\iota$*) (*$\to$*) Type w}
+    [(*$\forall$*) i, L.Structure (G i)]
+    (f : (*$\forall$*) i j, i (*$\leq$*) j (*$\to$*)
+      G i (*$\hookrightarrow$*)[L] G j)
+    [DirectedSystem G
+      fun i j h => f i j h]
+    {G' : (*$\iota$*) (*$\to$*) Type w'}
+    [(*$\forall$*) i, L.Structure (G' i)]
+    (f' : (*$\forall$*) i j, i (*$\leq$*) j (*$\to$*)
+      G' i (*$\hookrightarrow$*)[L] G' j)
+    (g : (*$\forall$*) i, G i (*$\simeq$*)[L] G' i)
+    [DirectedSystem G'
+      fun i j h => f' i j h]
+    (H_commuting : (*$\forall$*) i j hij x,
+      g j (f i j hij x) =
+        f' i j hij (g i x)) :
+    Language.DirectLimit G f (*$\simeq$*)[L]
+      Language.DirectLimit G' f' := by
+  let U i :
+    G i (*$\hookrightarrow$*)[L]
+      Language.DirectLimit G' f' :=
+    (Language.DirectLimit.of L _
+      G' f' i).comp (g i).toEmbedding
+  let F :
+    Language.DirectLimit G f (*$\hookrightarrow$*)[L]
+      Language.DirectLimit G' f' :=
+    Language.DirectLimit.lift L _ G f U
+      (*$\langle$*) by
+        intro _ _ _ _
+        simp only [U, Embedding.comp_apply,
+          Language.Equiv.coe_toEmbedding,
+          H_commuting,
+          Language.DirectLimit.of_f] (*$\rangle$*)
+  -- TRANSFERRED by_cases PATTERN
+  by_cases hsurj : Function.Surjective F
+  (*$\cdot$*) exact (*$\langle$*)Equiv.ofBijective F
+      (*$\langle$*)F.injective, hsurj(*$\rangle$*),
+      F.map_fun', F.map_rel'(*$\rangle$*)
+  (*$\cdot$*) exfalso; apply hsurj
+    intro x
+    rcases x with (*$\langle$*)i, pre_x(*$\rangle$*)
+    use Language.DirectLimit.of L _ G f i
+      ((g i).symm pre_x)
+    simp only [F, U,
+      Language.DirectLimit.lift_of,
+      Embedding.comp_apply,
+      Language.Equiv.coe_toEmbedding,
+      Language.Equiv.apply_symm_apply]
+    rfl
+\end{lstlisting}
+
+\subsection{Item 59: \texttt{equiv\_lift} via
+  \texttt{push Not} (structural)}
+
+\begin{lstlisting}
+import Mathlib.ModelTheory.DirectLimit
+
+universe v w w' u(*$_1$*)
+
+namespace FirstOrder.Language.DirectLimit
+
+open FirstOrder Language
+
+variable {L : Language} {(*$\iota$*) : Type v}
+  [Preorder (*$\iota$*)]
+variable {G : (*$\iota$*) (*$\to$*) Type w}
+  [(*$\forall$*) i, L.Structure (G i)]
+variable (f : (*$\forall$*) i j, i (*$\leq$*) j (*$\to$*)
+  G i (*$\hookrightarrow$*)[L] G j)
+variable [IsDirectedOrder (*$\iota$*)]
+  [DirectedSystem G fun i j h => f i j h]
+variable [Nonempty (*$\iota$*)]
+variable (G' : (*$\iota$*) (*$\to$*) Type w')
+  [(*$\forall$*) i, L.Structure (G' i)]
+variable (f' : (*$\forall$*) i j, i (*$\leq$*) j (*$\to$*)
+  G' i (*$\hookrightarrow$*)[L] G' j)
+variable (g : (*$\forall$*) i, G i (*$\simeq$*)[L] G' i)
+variable [DirectedSystem G'
+  fun i j h => f' i j h]
+
+noncomputable def equiv_lift_via_push_neg
+    (H_commuting : (*$\forall$*) i j hij x,
+      g j (f i j hij x) =
+        f' i j hij (g i x)) :
+    Language.DirectLimit G f (*$\simeq$*)[L]
+      Language.DirectLimit G' f' := by
+  let U i :=
+    (of L _ G' f' i).comp
+      (g i).toEmbedding
+  let F := lift L _ G f U (*$\langle$*) by
+    intro _ _ _ _
+    simp only [U, Embedding.comp_apply,
+      Equiv.coe_toEmbedding,
+      H_commuting, of_f] (*$\rangle$*)
+  have surj_f :
+      Function.Surjective F := by
+    intro x
+    -- TRANSFERRED: by_contra + push Not
+    by_contra h
+    push Not at h
+    -- h : (*$\forall$*) a, F a (*$\neq$*) x
+    rcases x with (*$\langle$*)i, pre_x(*$\rangle$*)
+    have key :
+      F (of L _ G f i
+        ((g i).symm pre_x)) =
+          of L _ G' f' i pre_x := by
+      change (lift L _ G f U _)
+        (of L _ G f i
+          ((g i).symm pre_x)) = _
+      rw [lift_of]
+      simp only [U,
+        Embedding.comp_apply,
+        Equiv.coe_toEmbedding,
+        Equiv.apply_symm_apply]
+    have of_eq :
+      (of L _ G' f' i) pre_x =
+        Quot.mk _ (*$\langle$*)i, pre_x(*$\rangle$*) := rfl
+    rw [of_eq] at key
+    exact h _ key
+  exact (*$\langle$*)Equiv.ofBijective F
+    (*$\langle$*)F.injective, surj_f(*$\rangle$*),
+    F.map_fun', F.map_rel'(*$\rangle$*)
+
+end FirstOrder.Language.DirectLimit
+\end{lstlisting}
+
+\end{document}
